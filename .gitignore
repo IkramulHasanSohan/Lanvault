@@ -1,0 +1,39 @@
+# Rust / Cargo
+/target
+**/target
+Cargo.lock.bak
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/jniLibs/
+android/local.properties
+*.iml
+.idea/
+
+# Signing keys & secrets (NEVER commit these!)
+*.jks
+*.keystore
+*.pfx
+*.p12
+*.pem
+*.key
+*.crt
+*.cer
+signing/
+keystore.properties
+
+# Windows / Installer build outputs
+dist/
+installer/Output/
+*.exe
+*.apk
+*.aab
+*.msi
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+*.swp

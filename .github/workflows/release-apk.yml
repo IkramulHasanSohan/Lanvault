@@ -1,0 +1,300 @@
+name: Release Lanvault (Android APK & Windows EXE)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version tag (e.g. v1.0.1)"
+        required: false
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Build Signed Android Release APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute release version and monotonic versionCode
+        id: ver
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          CLEAN="${TAG#v}"
+          # Extract numeric MAJOR.MINOR.PATCH (defaulting missing parts to 0)
+          IFS='.' read -r MAJOR MINOR PATCH <<< "${CLEAN%%-*}"
+          MAJOR="${MAJOR:-1}"
+          MINOR="${MINOR:-0}"
+          PATCH="${PATCH:-0}"
+          VERSION_CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${CLEAN}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Building Android release ${CLEAN} (versionCode=${VERSION_CODE})"
+
+      - name: Sync Cargo workspace version
+        shell: bash
+        run: |
+          sed -i 's/^version = ".*"/version = "${{ steps.ver.outputs.version_name }}"/' Cargo.toml
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Rust with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Resolve Android NDK
+        id: ndk
+        shell: bash
+        run: |
+          NDK_PATH="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [[ -z "$NDK_PATH" || ! -d "$NDK_PATH" ]]; then
+            NDK_PATH=$(ls -d "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/ndk/"* 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [[ -z "$NDK_PATH" || ! -d "$NDK_PATH" ]]; then
+            yes | sdkmanager --install "ndk;26.3.11579264"
+            NDK_PATH="${ANDROID_SDK_ROOT}/ndk/26.3.11579264"
+          fi
+          echo "ANDROID_NDK_HOME=${NDK_PATH}" >> "$GITHUB_ENV"
+          echo "Using NDK: ${NDK_PATH}"
+
+      - name: Compile Rust native libraries (cargo-ndk)
+        shell: bash
+        run: |
+          cargo ndk \
+            -t arm64-v8a \
+            -t armeabi-v7a \
+            -t x86_64 \
+            -o android/app/src/main/jniLibs \
+            build --release -p lanvault-android
+
+      - name: Decode permanent Android release keystore
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -z "$KEYSTORE_B64" ]]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 secret is not configured!"
+            exit 1
+          fi
+          KEYSTORE_FILE="${RUNNER_TEMP}/lanvault-release.jks"
+          printf "%s" "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_FILE"
+          echo "ANDROID_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK (assembleRelease)
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease \
+            -PversionCode=${{ steps.ver.outputs.version_code }} \
+            -PversionName=${{ steps.ver.outputs.version_name }} \
+            --no-daemon
+
+      - name: Verify APK signature and stage artifact
+        shell: bash
+        run: |
+          APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          if [[ ! -f "$APK_SRC" ]]; then
+            echo "::error::Expected signed release APK at $APK_SRC"
+            ls -la android/app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+          APKSIGNER=$(ls -d "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/build-tools/"*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [[ -n "$APKSIGNER" ]]; then
+            "$APKSIGNER" verify --print-certs "$APK_SRC"
+          fi
+          mkdir -p dist
+          cp "$APK_SRC" "dist/Lanvault-v${{ steps.ver.outputs.version_name }}-android-release.apk"
+          rm -f "${ANDROID_KEYSTORE_PATH}"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lanvault-android-apk
+          path: dist/*.apk
+
+  build-windows:
+    name: Build Signed Windows EXE & In-Place Upgrade Installer
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute release version
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "${{ github.event.inputs.tag }}"
+          }
+          $clean = $tag.TrimStart("v")
+          $numeric = ($clean -split "-")[0]
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version_name=$clean" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "numeric_version=$numeric" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Building Windows release $clean"
+
+      - name: Sync Cargo workspace version
+        shell: pwsh
+        run: |
+          $content = Get-Content -Raw Cargo.toml
+          $content = $content -replace '(?m)^version = ".*"', "version = `"${{ steps.ver.outputs.numeric_version }}`""
+          Set-Content -Path Cargo.toml -Value $content -NoNewline
+
+      - name: Setup Rust (x86_64-pc-windows-msvc)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build Windows Release Binary (lanvault.exe)
+        shell: pwsh
+        run: |
+          cargo build --release -p lanvault-desktop
+
+      - name: Sign portable lanvault.exe with permanent Authenticode certificate
+        shell: pwsh
+        env:
+          WIN_CERT_B64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WIN_CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP "lanvault-windows.pfx"
+          if (-not [string]::IsNullOrWhiteSpace($env:WIN_CERT_B64)) {
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WIN_CERT_B64))
+            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+            if ($signtool) {
+              Write-Host "Signing lanvault.exe with $($signtool.FullName)"
+              & $signtool.FullName sign /f $pfxPath /p $env:WIN_CERT_PASS /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "target\release\lanvault.exe"
+              if ($LASTEXITCODE -ne 0) {
+                Write-Host "Timestamp server failed; signing without RFC3161 timestamp..."
+                & $signtool.FullName sign /f $pfxPath /p $env:WIN_CERT_PASS /fd SHA256 "target\release\lanvault.exe"
+              }
+            }
+          }
+
+      - name: Build Inno Setup in-place upgrade installer
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $candidate = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $candidate) {
+              $isccPath = $candidate
+            } else {
+              choco install innosetup -y --no-progress
+              $isccPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            }
+          } else {
+            $isccPath = $iscc.Source
+          }
+          & $isccPath "/DAppVersion=${{ steps.ver.outputs.numeric_version }}" "installer\lanvault.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Sign Windows setup installer and stage artifacts
+        shell: pwsh
+        env:
+          WIN_CERT_B64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WIN_CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $setupExe = "installer\Output\Lanvault-v${{ steps.ver.outputs.numeric_version }}-windows-x64-setup.exe"
+          $pfxPath = Join-Path $env:RUNNER_TEMP "lanvault-windows.pfx"
+          if ((Test-Path $pfxPath) -and (Test-Path $setupExe)) {
+            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+            if ($signtool) {
+              & $signtool.FullName sign /f $pfxPath /p $env:WIN_CERT_PASS /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $setupExe
+              if ($LASTEXITCODE -ne 0) {
+                & $signtool.FullName sign /f $pfxPath /p $env:WIN_CERT_PASS /fd SHA256 $setupExe
+              }
+            }
+            Remove-Item -Force $pfxPath -ErrorAction SilentlyContinue
+          }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "target\release\lanvault.exe" "dist\Lanvault-v${{ steps.ver.outputs.version_name }}-windows-x64-portable.exe"
+          Copy-Item $setupExe "dist\Lanvault-v${{ steps.ver.outputs.version_name }}-windows-x64-setup.exe"
+
+      - name: Upload Windows EXE artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: lanvault-windows-exe
+          path: dist/*.exe
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-android, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: lanvault-android-apk
+          path: release-assets
+
+      - name: Download Windows EXEs
+        uses: actions/download-artifact@v4
+        with:
+          name: lanvault-windows-exe
+          path: release-assets
+
+      - name: Generate SHA256 checksums
+        working-directory: release-assets
+        run: |
+          sha256sum *.apk *.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Determine release tag
+        id: rel
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish Release to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.rel.outputs.tag }}
+          name: "Lanvault ${{ steps.rel.outputs.tag }}"
+          generate_release_notes: true
+          body: |
+            ## Lanvault ${{ steps.rel.outputs.tag }}
+
+            Cross-platform **Rust** LAN FTP Server, Browser WebUI, and Native File Manager for **Android** and **Windows**.
+
+            ### Downloads
+            - **Android (`.apk`)**: `Lanvault-*-android-release.apk` — Signed with our permanent release keystore. Install directly over any previous Lanvault release to update smoothly without uninstalling!
+            - **Windows Installer (`.exe`)**: `Lanvault-*-windows-x64-setup.exe` — Signed installer with a permanent AppId that upgrades existing installations in place while preserving your shared folder settings.
+            - **Windows Portable (`.exe`)**: `Lanvault-*-windows-x64-portable.exe` — Standalone single-file Rust executable (no installation required).
+          files: |
+            release-assets/*.apk
+            release-assets/*.exe
+            release-assets/SHA256SUMS.txt

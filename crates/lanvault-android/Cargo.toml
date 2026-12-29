@@ -1,0 +1,18 @@
+[package]
+name = "lanvault-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "lanvault_android"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+lanvault-core = { path = "../lanvault-core" }
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+jni = "0.21"

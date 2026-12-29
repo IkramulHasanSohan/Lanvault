@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lanvault — LAN File Manager</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #171b24;
+      --surface-2: #1f2533;
+      --border: #2a3142;
+      --text: #e6eaf2;
+      --muted: #8b95a7;
+      --accent: #4f8cff;
+      --accent-hover: #3a78f2;
+      --danger: #ef4444;
+      --success: #22c55e;
+      --warn: #f59e0b;
+      --radius: 10px;
+      --shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+    [data-theme="light"] {
+      --bg: #f3f5f9;
+      --surface: #ffffff;
+      --surface-2: #eef2f7;
+      --border: #dce2ec;
+      --text: #111827;
+      --muted: #64748b;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.05rem;
+    }
+    .brand-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, var(--accent), #8b5cf6);
+      display: grid;
+      place-items: center;
+      color: #fff;
+      font-weight: 800;
+      font-size: 0.95rem;
+    }
+    .server-meta {
+      font-size: 0.8rem;
+      color: var(--muted);
+      font-weight: 400;
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .ftp-pill {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 0.8rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: var(--text);
+      cursor: pointer;
+      transition: border-color 0.15s;
+    }
+    .ftp-pill:hover { border-color: var(--accent); }
+    button, .btn {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 0.86rem;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 600;
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn-danger { color: var(--danger); }
+    .btn-danger:hover:not(:disabled) { border-color: var(--danger); background: rgba(239, 68, 68, 0.1); }
+    .layout {
+      display: grid;
+      grid-template-columns: 240px 1fr;
+      flex: 1;
+      min-height: 0;
+    }
+    @media (max-width: 780px) {
+      .layout { grid-template-columns: 1fr; }
+      aside { border-right: none; border-bottom: 1px solid var(--border); }
+    }
+    aside {
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      padding: 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .aside-title {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      padding: 0 8px;
+      margin-bottom: 4px;
+    }
+    .share-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.9rem;
+      gap: 8px;
+      transition: background 0.12s;
+    }
+    .share-item:hover { background: var(--surface-2); }
+    .share-item.active { background: rgba(79, 140, 255, 0.16); color: var(--accent); font-weight: 600; }
+    .badge {
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 999px;
+      text-transform: uppercase;
+    }
+    .badge-rw { background: rgba(34, 197, 94, 0.15); color: var(--success); }
+    .badge-ro { background: rgba(245, 158, 11, 0.15); color: var(--warn); }
+    main {
+      padding: 18px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .breadcrumbs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 0.92rem;
+    }
+    .crumb {
+      cursor: pointer;
+      padding: 4px 8px;
+      border-radius: 6px;
+      color: var(--muted);
+    }
+    .crumb:hover { background: var(--surface-2); color: var(--text); }
+    .crumb.current { color: var(--text); font-weight: 600; }
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    input[type="text"], input[type="search"], input[type="password"], select {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 0.86rem;
+      outline: none;
+    }
+    input:focus, select:focus { border-color: var(--accent); }
+    .dropzone {
+      border: 2px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.88rem;
+      background: var(--surface);
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .dropzone.dragover {
+      border-color: var(--accent);
+      background: rgba(79, 140, 255, 0.1);
+      color: var(--text);
+    }
+    .progress-wrap {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 14px;
+      gap: 8px;
+      flex-direction: column;
+    }
+    .progress-wrap.visible { display: flex; }
+    .progress-bar-bg {
+      height: 8px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+    }
+    .progress-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.15s;
+    }
+    .file-table-wrap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+    }
+    th {
+      text-align: left;
+      padding: 10px 14px;
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      user-select: none;
+    }
+    td {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: var(--surface-2); }
+    .file-name-cell {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      font-weight: 500;
+      word-break: break-word;
+    }
+    .file-icon { font-size: 1.2rem; width: 24px; text-align: center; flex-shrink: 0; }
+    .row-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 6px;
+      flex-wrap: nowrap;
+    }
+    .row-actions button { padding: 4px 8px; font-size: 0.78rem; }
+    .grid-view {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+      gap: 12px;
+    }
+    .grid-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      cursor: pointer;
+      transition: border-color 0.15s, transform 0.12s;
+    }
+    .grid-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+    .grid-icon { font-size: 2rem; }
+    .grid-name {
+      font-weight: 600;
+      font-size: 0.88rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .grid-meta { font-size: 0.76rem; color: var(--muted); }
+    .empty-state {
+      padding: 48px 20px;
+      text-align: center;
+      color: var(--muted);
+    }
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      z-index: 50;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      max-width: 900px;
+      width: 100%;
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .modal-header {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .modal-body {
+      padding: 18px;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 160px;
+    }
+    .modal-body img, .modal-body video { max-width: 100%; max-height: 68vh; border-radius: 8px; }
+    .modal-body pre {
+      width: 100%;
+      max-height: 65vh;
+      overflow: auto;
+      background: var(--bg);
+      padding: 14px;
+      border-radius: 8px;
+      font-size: 0.84rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 16px;
+      border-radius: 8px;
+      box-shadow: var(--shadow);
+      font-size: 0.88rem;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+      z-index: 60;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="brand-icon">LV</div>
+      <div>
+        <div id="deviceName">Lanvault</div>
+        <div class="server-meta" id="serverMeta">Connecting...</div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span class="ftp-pill" id="ftpPill" title="Click to copy FTP URL">ftp://...</span>
+      <button id="themeBtn" title="Toggle light/dark theme">Theme</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside>
+      <div class="aside-title">Allocated Folders</div>
+      <div id="shareList"></div>
+    </aside>
+
+    <main>
+      <div class="toolbar">
+        <div class="breadcrumbs" id="breadcrumbs"></div>
+        <div class="controls">
+          <input type="search" id="searchInput" placeholder="Filter files..." />
+          <button id="viewToggleBtn">Grid</button>
+          <button id="refreshBtn">Refresh</button>
+          <button id="newFolderBtn">+ New Folder</button>
+          <button class="btn-primary" id="uploadBtn">Upload</button>
+          <input type="file" id="fileInput" multiple style="display:none" />
+        </div>
+      </div>
+
+      <div class="dropzone" id="dropzone" style="display:none">
+        Drop files here to upload into <strong id="dropTarget">/</strong>
+      </div>
+
+      <div class="progress-wrap" id="progressWrap">
+        <div id="progressLabel" style="font-size:0.84rem;">Uploading...</div>
+        <div class="progress-bar-bg"><div class="progress-bar-fill" id="progressFill"></div></div>
+      </div>
+
+      <div id="contentArea"></div>
+    </main>
+  </div>
+
+  <!-- Preview modal -->
+  <div class="modal-backdrop" id="previewModal">
+    <div class="modal">
+      <div class="modal-header">
+        <strong id="previewTitle">Preview</strong>
+        <div style="display:flex;gap:8px;">
+          <a id="previewDownload" class="btn btn-primary" download style="text-decoration:none;">Download</a>
+          <button id="previewClose">Close</button>
+        </div>
+      </div>
+      <div class="modal-body" id="previewBody"></div>
+    </div>
+  </div>
+
+  <!-- Auth modal -->
+  <div class="modal-backdrop" id="authModal">
+    <div class="modal" style="max-width:400px;">
+      <div class="modal-header"><strong>Sign in to Lanvault</strong></div>
+      <div class="modal-body" style="align-items:stretch;gap:12px;">
+        <input type="text" id="authUser" placeholder="Username" value="lanvault" />
+        <input type="password" id="authPass" placeholder="Password" />
+        <button class="btn-primary" id="authSubmit">Sign In</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let currentPath = "/";
+    let currentCanWrite = false;
+    let entries = [];
+    let viewMode = "list";
+    let sortField = "name";
+    let sortAsc = true;
+    let authHeader = sessionStorage.getItem("lanvault_auth") || "";
+
+    const $ = (id) => document.getElementById(id);
+
+    function toast(msg) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      setTimeout(() => el.classList.remove("show"), 2600);
+    }
+
+    function fmtSize(bytes) {
+      if (bytes === 0) return "0 B";
+      const k = 1024;
+      const units = ["B", "KB", "MB", "GB", "TB"];
+      const i = Math.floor(Math.log(bytes) / Math.log(k));
+      return (bytes / Math.pow(k, i)).toFixed(i === 0 ? 0 : 1) + " " + units[i];
+    }
+
+    function fmtDate(ts) {
+      if (!ts) return "—";
+      return new Date(ts * 1000).toLocaleString();
+    }
+
+    function fileIcon(entry) {
+      if (entry.is_dir) return "📁";
+      const m = entry.mime || "";
+      if (m.startsWith("image/")) return "🖼️";
+      if (m.startsWith("video/")) return "🎬";
+      if (m.startsWith("audio/")) return "🎵";
+      if (m.includes("pdf")) return "📕";
+      if (m.includes("zip") || m.includes("tar") || m.includes("gzip") || m.includes("7z")) return "🗜️";
+      if (m.startsWith("text/") || m.includes("json") || m.includes("xml") || m.includes("javascript")) return "📄";
+      return "📦";
+    }
+
+    async function apiFetch(url, opts = {}) {
+      const headers = Object.assign({}, opts.headers || {});
+      if (authHeader) headers["Authorization"] = authHeader;
+      const res = await fetch(url, { ...opts, headers });
+      if (res.status === 401) {
+        $("authModal").classList.add("open");
+        throw new Error("Authentication required");
+      }
+      return res;
+    }
+
+    async function loadInfo() {
+      try {
+        const res = await fetch("/api/info");
+        const info = await res.json();
+        $("deviceName").textContent = info.device_name || "Lanvault";
+        const host = window.location.hostname || info.primary_ip || "127.0.0.1";
+        const ftpUrl = `ftp://${host}:${info.ftp_port}`;
+        $("ftpPill").textContent = ftpUrl;
+        $("ftpPill").onclick = () => {
+          navigator.clipboard?.writeText(ftpUrl);
+          toast("Copied " + ftpUrl);
+        };
+        $("serverMeta").textContent = `v${info.version} • ${info.platform} • ${info.auth_required ? "Password Protected" : "Open on LAN"}`;
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    async function loadSidebar() {
+      try {
+        const res = await apiFetch("/api/list?path=%2F");
+        if (!res.ok) return;
+        const data = await res.json();
+        const rootEl = $("shareList");
+        rootEl.innerHTML = "";
+
+        const allItem = document.createElement("div");
+        allItem.className = "share-item" + (currentPath === "/" ? " active" : "");
+        allItem.innerHTML = `<span>🏠 All Shares</span>`;
+        allItem.onclick = () => navigate("/");
+        rootEl.appendChild(allItem);
+
+        for (const share of data.entries) {
+          const item = document.createElement("div");
+          item.className = "share-item" + (currentPath === share.path || currentPath.startsWith(share.path + "/") ? " active" : "");
+          const badge = share.can_write ? `<span class="badge badge-rw">R/W</span>` : `<span class="badge badge-ro">RO</span>`;
+          item.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📁 ${escapeHtml(share.name)}</span>${badge}`;
+          item.onclick = () => navigate(share.path);
+          rootEl.appendChild(item);
+        }
+      } catch (_) {}
+    }
+
+    async function navigate(path) {
+      currentPath = path || "/";
+      try {
+        const res = await apiFetch(`/api/list?path=${encodeURIComponent(currentPath)}`);
+        if (!res.ok) {
+          const txt = await res.text();
+          toast("Error: " + txt);
+          return;
+        }
+        const data = await res.json();
+        entries = data.entries || [];
+        currentCanWrite = Boolean(data.can_write);
+        $("newFolderBtn").disabled = !currentCanWrite;
+        $("uploadBtn").disabled = !currentCanWrite;
+        $("dropzone").style.display = currentCanWrite ? "block" : "none";
+        $("dropTarget").textContent = currentPath;
+        renderBreadcrumbs();
+        renderFiles();
+        loadSidebar();
+      } catch (e) {
+        if (e.message !== "Authentication required") toast(e.message);
+      }
+    }
+
+    function renderBreadcrumbs() {
+      const el = $("breadcrumbs");
+      el.innerHTML = "";
+      const parts = currentPath.split("/").filter(Boolean);
+      const rootCrumb = document.createElement("span");
+      rootCrumb.className = "crumb" + (parts.length === 0 ? " current" : "");
+      rootCrumb.textContent = "🏠 Root";
+      rootCrumb.onclick = () => navigate("/");
+      el.appendChild(rootCrumb);
+
+      let acc = "";
+      parts.forEach((p, idx) => {
+        const sep = document.createElement("span");
+        sep.textContent = "/";
+        sep.style.color = "var(--muted)";
+        el.appendChild(sep);
+        acc += "/" + p;
+        const target = acc;
+        const c = document.createElement("span");
+        c.className = "crumb" + (idx === parts.length - 1 ? " current" : "");
+        c.textContent = p;
+        c.onclick = () => navigate(target);
+        el.appendChild(c);
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, (m) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[m]));
+    }
+
+    function filteredSortedEntries() {
+      const q = $("searchInput").value.trim().toLowerCase();
+      let list = entries.filter((e) => !q || e.name.toLowerCase().includes(q));
+      list.sort((a, b) => {
+        if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
+        let cmp = 0;
+        if (sortField === "name") cmp = a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+        else if (sortField === "size") cmp = a.size - b.size;
+        else if (sortField === "modified") cmp = a.modified_ts - b.modified_ts;
+        return sortAsc ? cmp : -cmp;
+      });
+      return list;
+    }
+
+    function renderFiles() {
+      const container = $("contentArea");
+      const list = filteredSortedEntries();
+
+      if (list.length === 0) {
+        container.innerHTML = `<div class="file-table-wrap"><div class="empty-state">This folder is empty.</div></div>`;
+        return;
+      }
+
+      if (viewMode === "grid") {
+        const grid = document.createElement("div");
+        grid.className = "grid-view";
+        for (const e of list) {
+          const card = document.createElement("div");
+          card.className = "grid-card";
+          const permBadge = currentPath === "/"
+            ? (e.can_write ? `<span class="badge badge-rw">R/W</span>` : `<span class="badge badge-ro">RO</span>`)
+            : "";
+          card.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <div class="grid-icon">${fileIcon(e)}</div>
+              ${permBadge}
+            </div>
+            <div class="grid-name" title="${escapeHtml(e.name)}">${escapeHtml(e.name)}</div>
+            <div class="grid-meta">${e.is_dir ? "Folder" : fmtSize(e.size)}</div>
+          `;
+          card.onclick = () => onEntryClick(e);
+          grid.appendChild(card);
+        }
+        container.innerHTML = "";
+        container.appendChild(grid);
+        return;
+      }
+
+      const wrap = document.createElement("div");
+      wrap.className = "file-table-wrap";
+      const table = document.createElement("table");
+      table.innerHTML = `
+        <thead>
+          <tr>
+            <th data-sort="name">Name</th>
+            <th data-sort="size" style="width:120px;">Size</th>
+            <th data-sort="modified" style="width:190px;">Modified</th>
+            <th style="width:210px;text-align:right;">Actions</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      `;
+      table.querySelectorAll("th[data-sort]").forEach((th) => {
+        th.onclick = () => {
+          const field = th.dataset.sort;
+          if (sortField === field) sortAsc = !sortAsc;
+          else { sortField = field; sortAsc = true; }
+          renderFiles();
+        };
+      });
+
+      const tbody = table.querySelector("tbody");
+      for (const e of list) {
+        const tr = document.createElement("tr");
+        const permBadge = currentPath === "/"
+          ? (e.can_write ? `<span class="badge badge-rw">R/W</span>` : `<span class="badge badge-ro">RO</span>`)
+          : "";
+        tr.innerHTML = `
+          <td>
+            <div class="file-name-cell">
+              <span class="file-icon">${fileIcon(e)}</span>
+              <span>${escapeHtml(e.name)}</span>
+              ${permBadge}
+            </div>
+          </td>
+          <td style="color:var(--muted)">${e.is_dir ? "—" : fmtSize(e.size)}</td>
+          <td style="color:var(--muted)">${fmtDate(e.modified_ts)}</td>
+          <td><div class="row-actions"></div></td>
+        `;
+        tr.querySelector(".file-name-cell").onclick = () => onEntryClick(e);
+
+        const act = tr.querySelector(".row-actions");
+        if (!e.is_dir) {
+          const dl = document.createElement("button");
+          dl.textContent = "Download";
+          dl.onclick = (ev) => { ev.stopPropagation(); downloadFile(e); };
+          act.appendChild(dl);
+        }
+        if (currentCanWrite && currentPath !== "/") {
+          const ren = document.createElement("button");
+          ren.textContent = "Rename";
+          ren.onclick = (ev) => { ev.stopPropagation(); renameEntry(e); };
+          act.appendChild(ren);
+
+          const del = document.createElement("button");
+          del.className = "btn-danger";
+          del.textContent = "Delete";
+          del.onclick = (ev) => { ev.stopPropagation(); deleteEntry(e); };
+          act.appendChild(del);
+        }
+        tbody.appendChild(tr);
+      }
+
+      wrap.appendChild(table);
+      container.innerHTML = "";
+      container.appendChild(wrap);
+    }
+
+    function onEntryClick(entry) {
+      if (entry.is_dir) {
+        navigate(entry.path);
+      } else {
+        openPreview(entry);
+      }
+    }
+
+    function downloadUrl(entry, inline = false) {
+      return `/api/download?path=${encodeURIComponent(entry.path)}${inline ? "&inline=1" : ""}`;
+    }
+
+    async function downloadFile(entry) {
+      if (!authHeader) {
+        window.location.href = downloadUrl(entry, false);
+        return;
+      }
+      const res = await apiFetch(downloadUrl(entry, false));
+      const blob = await res.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = entry.name;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    async function openPreview(entry) {
+      $("previewTitle").textContent = entry.name;
+      const dlLink = $("previewDownload");
+      dlLink.href = downloadUrl(entry, false);
+      dlLink.onclick = authHeader ? (ev) => { ev.preventDefault(); downloadFile(entry); } : null;
+      const body = $("previewBody");
+      body.innerHTML = `<div style="color:var(--muted)">Loading preview...</div>`;
+      $("previewModal").classList.add("open");
+
+      const mime = entry.mime || "";
+      try {
+        const res = await apiFetch(downloadUrl(entry, true));
+        if (!res.ok) throw new Error("Failed to load file");
+
+        if (mime.startsWith("image/")) {
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          body.innerHTML = `<img src="${url}" alt="${escapeHtml(entry.name)}" />`;
+        } else if (mime.startsWith("video/")) {
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          body.innerHTML = `<video src="${url}" controls autoplay></video>`;
+        } else if (mime.startsWith("audio/")) {
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          body.innerHTML = `<audio src="${url}" controls style="width:100%"></audio>`;
+        } else if (mime === "application/pdf") {
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          body.innerHTML = `<iframe src="${url}" style="width:100%;height:68vh;border:none;border-radius:8px;"></iframe>`;
+        } else if (
+          (mime.startsWith("text/") || mime.includes("json") || mime.includes("xml") || mime.includes("javascript")) &&
+          entry.size <= 1024 * 1024
+        ) {
+          const text = await res.text();
+          const pre = document.createElement("pre");
+          pre.textContent = text;
+          body.innerHTML = "";
+          body.appendChild(pre);
+        } else {
+          body.innerHTML = `<div style="text-align:center;color:var(--muted);">
+            <div style="font-size:3rem;margin-bottom:8px;">${fileIcon(entry)}</div>
+            <div>No inline preview available for <code>${escapeHtml(mime)}</code> (${fmtSize(entry.size)}).</div>
+          </div>`;
+        }
+      } catch (e) {
+        body.innerHTML = `<div style="color:var(--danger)">${escapeHtml(e.message)}</div>`;
+      }
+    }
+
+    async function uploadFiles(fileList) {
+      if (!currentCanWrite || !fileList || fileList.length === 0) return;
+      const wrap = $("progressWrap");
+      const fill = $("progressFill");
+      const label = $("progressLabel");
+      wrap.classList.add("visible");
+
+      const form = new FormData();
+      for (const f of fileList) form.append("file", f, f.name);
+
+      await new Promise((resolve) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", `/api/upload?path=${encodeURIComponent(currentPath)}`);
+        if (authHeader) xhr.setRequestHeader("Authorization", authHeader);
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable) {
+            const pct = Math.round((ev.loaded / ev.total) * 100);
+            fill.style.width = pct + "%";
+            label.textContent = `Uploading ${fileList.length} file(s)... ${pct}%`;
+          }
+        };
+        xhr.onload = () => {
+          wrap.classList.remove("visible");
+          fill.style.width = "0%";
+          if (xhr.status >= 200 && xhr.status < 300) {
+            toast(`Uploaded ${fileList.length} file(s)`);
+            navigate(currentPath);
+          } else {
+            toast("Upload failed: " + xhr.responseText);
+          }
+          resolve();
+        };
+        xhr.onerror = () => {
+          wrap.classList.remove("visible");
+          toast("Upload error");
+          resolve();
+        };
+        xhr.send(form);
+      });
+    }
+
+    async function createFolder() {
+      const name = prompt("New folder name:");
+      if (!name || !name.trim()) return;
+      const target = (currentPath === "/" ? "" : currentPath) + "/" + name.trim();
+      const res = await apiFetch("/api/mkdir", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: target })
+      });
+      if (res.ok) {
+        toast("Folder created");
+        navigate(currentPath);
+      } else {
+        toast("Error: " + await res.text());
+      }
+    }
+
+    async function renameEntry(entry) {
+      const nextName = prompt("Rename to:", entry.name);
+      if (!nextName || !nextName.trim() || nextName.trim() === entry.name) return;
+      const parent = entry.path.substring(0, entry.path.lastIndexOf("/")) || "/";
+      const to = (parent === "/" ? "" : parent) + "/" + nextName.trim();
+      const res = await apiFetch("/api/rename", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ from: entry.path, to })
+      });
+      if (res.ok) {
+        toast("Renamed successfully");
+        navigate(currentPath);
+      } else {
+        toast("Error: " + await res.text());
+      }
+    }
+
+    async function deleteEntry(entry) {
+      if (!confirm(`Delete "${entry.name}"? This cannot be undone.`)) return;
+      const res = await apiFetch("/api/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: entry.path })
+      });
+      if (res.ok) {
+        toast("Deleted " + entry.name);
+        navigate(currentPath);
+      } else {
+        toast("Error: " + await res.text());
+      }
+    }
+
+    // Event bindings
+    $("themeBtn").onclick = () => {
+      const html = document.documentElement;
+      html.dataset.theme = html.dataset.theme === "dark" ? "light" : "dark";
+    };
+    $("viewToggleBtn").onclick = () => {
+      viewMode = viewMode === "list" ? "grid" : "list";
+      $("viewToggleBtn").textContent = viewMode === "list" ? "Grid" : "List";
+      renderFiles();
+    };
+    $("refreshBtn").onclick = () => navigate(currentPath);
+    $("searchInput").oninput = () => renderFiles();
+    $("newFolderBtn").onclick = createFolder;
+    $("uploadBtn").onclick = () => $("fileInput").click();
+    $("fileInput").onchange = (ev) => {
+      uploadFiles(ev.target.files);
+      ev.target.value = "";
+    };
+
+    const dz = $("dropzone");
+    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("dragover"); };
+    dz.ondragleave = () => dz.classList.remove("dragover");
+    dz.ondrop = (e) => {
+      e.preventDefault();
+      dz.classList.remove("dragover");
+      uploadFiles(e.dataTransfer.files);
+    };
+
+    $("previewClose").onclick = () => $("previewModal").classList.remove("open");
+    $("previewModal").onclick = (e) => {
+      if (e.target === $("previewModal")) $("previewModal").classList.remove("open");
+    };
+
+    $("authSubmit").onclick = () => {
+      const u = $("authUser").value;
+      const p = $("authPass").value;
+      authHeader = "Basic " + btoa(`${u}:${p}`);
+      sessionStorage.setItem("lanvault_auth", authHeader);
+      $("authModal").classList.remove("open");
+      navigate(currentPath);
+    };
+
+    loadInfo();
+    navigate("/");
+  </script>
+</body>
+</html>
